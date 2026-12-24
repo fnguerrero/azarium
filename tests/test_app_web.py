@@ -38,6 +38,10 @@ class DosCopiasTests(unittest.TestCase):
 
 
 class _Silencioso(SimpleHTTPRequestHandler):
+    # Como GitHub Pages: la app no declara <meta charset>.
+    extensions_map = {**SimpleHTTPRequestHandler.extensions_map,
+                      ".html": "text/html; charset=utf-8"}
+
     def log_message(self, *args):
         pass
 
@@ -119,6 +123,37 @@ class SorteosWebTests(AppWebBase):
         h = generar_sintetico(QUINIELA, 500, semilla=5)
         salida = self.analizar(pagina, "quiniela", _texto(h.resultados))
         self.assertIn("se queda con el 30%", salida)
+
+    def test_quiniela_de_cuatro_cifras(self):
+        pagina = self.abrir()
+        texto = "2026-01-02, 1234, 0007, 345\n2026-01-03, 9900, 7, 45"
+        filas = pagina.evaluate("t => parsearSorteos(t, JUEGOS.quiniela).filas", texto)
+        self.assertEqual(filas, [[34, 7, 45], [0, 7, 45]])
+        salida = self.analizar(pagina, "quiniela", texto)
+        self.assertIn("se usaron las dos últimas", salida)
+        self.assertIn("se usaron las dos últimas", pagina.inner_text("#q-estado"))
+        self.assertNotIn("datos simulados", salida)
+
+    def test_rango_y_columnas_raras(self):
+        pagina = self.abrir()
+        probar = ("([j, t]) => { try { parsearSorteos(t, JUEGOS[j]); return 'ok'; }"
+                  " catch (e) { return e.message; } }")
+        self.assertIn("fuera del rango", pagina.evaluate(probar, ["quiniela", "1, 200"]))
+        self.assertIn("fuera del rango", pagina.evaluate(probar, ["loto", "1234,1,2,3,4,5"]))
+        self.assertIn("repetidos", pagina.evaluate(probar, ["loto", "1,2,3,4,5,5"]))
+        sorteos = "\n".join(f"{5100 + i};{1111 * (i % 7):04d};2222" for i in range(10))
+        self.assertIn("número de sorteo", pagina.evaluate(probar, ["quiniela", sorteos]))
+
+    def test_el_ejemplo_avisa_que_es_simulado(self):
+        pagina = self.abrir()
+        pagina.click("#tab-sorteos")
+        self.assertTrue(pagina.is_visible("#q-texto"))
+        for boton in ("#btn-analizar", "#btn-demo-sesgo"):
+            self.assertIn("simulado", pagina.inner_text(boton).lower())
+            pagina.click(boton)
+            pagina.wait_for_selector("#q-salida .aviso-caja")
+            pagina.wait_for_function("!document.getElementById('btn-analizar').disabled")
+            self.assertIn("Ejemplo con datos simulados", pagina.inner_text("#q-salida"))
 
     def test_mismos_numeros_que_python(self):
         pagina = self.abrir()

@@ -429,18 +429,19 @@ footer{margin-top:56px;padding-top:18px;border-top:1px solid var(--linea);
         <option value="cabeza">A la cabeza (paga 70)</option>
         <option value="a20">A los 20 (paga 3.5)</option>
       </select></div>
-    <div class="campo chico"><label for="q-sorteos">Sorteos de demo</label>
+    <div class="campo chico"><label for="q-sorteos">Sorteos simulados</label>
       <input id="q-sorteos" type="number" value="3650" min="100" max="20000" step="50"></div>
-    <button class="accion" id="btn-analizar">Analizar</button>
-    <button class="accion sec" id="btn-demo-sesgo">Demo con sesgo</button>
+    <button class="accion sec" id="btn-analizar">Ver ejemplo simulado</button>
+    <button class="accion sec" id="btn-demo-sesgo">Ejemplo simulado con sesgo</button>
   </div>
 
-  <details>
+  <details open>
     <summary>Cargar mis propios sorteos</summary>
     <div class="cuerpo">
       <p class="nota">Un sorteo por línea, los números separados por comas o espacios.
       Si la línea arranca con una fecha, se ignora. Todas las líneas tienen que traer la
-      misma cantidad de números.</p>
+      misma cantidad de números. En quiniela podés pegar los resultados de cuatro cifras:
+      se usan las dos últimas.</p>
       <textarea id="q-texto" rows="5" placeholder="2016-01-04, 37, 12, 89&#10;2016-01-05, 4, 71, 23"></textarea>
       <div class="fila-botones">
         <button class="accion" id="btn-q-cargar">Analizar estos sorteos</button>
@@ -972,7 +973,8 @@ function generarSorteos(juego, n, semilla, sesgo){
       filas.push([...vistos]);
     }
   }
-  return {juego, filas, fuente: sesgo ? "demo con sesgo" : "demo uniforme"};
+  return {juego, filas, fuente: sesgo ? "demo con sesgo" : "demo uniforme",
+          simulado: true, sesgado: !!sesgo};
 }
 
 function frecuenciasSorteos(hist){
@@ -2043,7 +2045,13 @@ function renderSimulacion(res, cfg){
 function analizarHistorico(hist, modalidad){
   const juego = hist.juego, k = cardinalidad(juego);
   const nExtr = hist.filas.length * hist.filas[0].length;
-  let html = `<div class="veredicto"><span class="et">Qué se está testeando</span>
+  let html = hist.simulado
+    ? `<div class="aviso-caja"><strong>Ejemplo con datos simulados.</strong> Estos sorteos
+       los generó la app${hist.sesgado ? ", con un número favorecido a propósito" : ""}: no son
+       resultados de ninguna lotería. Para analizar los reales, pegalos arriba en
+       <strong>Cargar mis propios sorteos</strong>.</div>`
+    : "";
+  html += `<div class="veredicto"><span class="et">Qué se está testeando</span>
     <p>La hipótesis es que cada sorteo es independiente del anterior y que todos los
     números son equiprobables. Si se rechaza, hay estructura y podría explotarse.
     Muestra: <strong>${fmt(hist.filas.length)} sorteos</strong>, ${fmt(nExtr)} números
@@ -2084,7 +2092,7 @@ function analizarHistorico(hist, modalidad){
       `<span class="${f.fdr?"mal":"bien"}">${f.fdr?"sí":"no"}</span>`]));
 
   // Backtest
-  const calent = Math.min(365, Math.floor(hist.filas.length*0.2));
+  const calent = Math.max(1, Math.min(365, Math.floor(hist.filas.length*0.2)));
   const mod = juego.quiniela ? modalidad : "a20";
   const motivo = motivoSinPago(hist, mod);
   const bt = backtest(hist, calent, mod, 7);
@@ -2157,32 +2165,55 @@ $("btn-demo-sesgo").addEventListener("click", () => {
 
 function parsearSorteos(texto, juego){
   const lineas = texto.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-  const filas = [];
+  const leidas = [];
   lineas.forEach((l, i) => {
     let piezas = l.split(/[\s,;]+/).filter(Boolean);
     // Si el primer campo parece una fecha, se descarta.
     if (piezas.length && /[\/\-]/.test(piezas[0]) && !/^\-?\d+$/.test(piezas[0]))
       piezas = piezas.slice(1);
-    const nums = piezas.map(p => parseInt(p, 10)).filter(v => !isNaN(v));
-    if (!nums.length) return;
+    piezas = piezas.filter(p => !isNaN(parseInt(p, 10)));
+    if (!piezas.length) return;
     if (i === 0 && /[a-zA-Z]/.test(l)) return;   // cabecera
+    leidas.push({linea: i+1, piezas});
+  });
+  // La quiniela oficial se publica con cuatro cifras; se juega a las dos ultimas.
+  const cuatro = !!juego.quiniela &&
+    leidas.some(f => f.piezas.some(p => /^\d{4}$/.test(p)));
+  const filas = leidas.map(({linea, piezas}) => {
+    if (cuatro){
+      const raro = piezas.find(p => !/^\d{1,4}$/.test(p));
+      if (raro !== undefined)
+        throw new Error(`línea ${linea}: “${raro}” no es un número de hasta cuatro cifras (la fecha, si está, va primero)`);
+      return piezas.map(p => parseInt(p, 10) % 100);
+    }
+    const nums = piezas.map(p => parseInt(p, 10));
     const fuera = nums.filter(v => v < juego.min || v > juego.max);
     if (fuera.length)
-      throw new Error(`línea ${i+1}: los números ${fuera.join(", ")} están fuera del rango ${juego.min}-${juego.max}`);
-    filas.push(nums);
+      throw new Error(`línea ${linea}: los números ${fuera.join(", ")} están fuera del rango ${juego.min}-${juego.max}`);
+    if (!juego.reposicion && new Set(nums).size !== nums.length)
+      throw new Error(`línea ${linea}: hay números repetidos y ${juego.nombre} no repite dentro de un sorteo (una modalidad por línea)`);
+    return nums;
   });
   if (!filas.length) throw new Error("no se encontró ningún sorteo");
   const ancho = filas[0].length;
   if (filas.some(f => f.length !== ancho))
     throw new Error("no todas las líneas tienen la misma cantidad de números");
-  return {juego, filas, fuente:"datos cargados por vos"};
+  // Con cuatro cifras, un numero de sorteo colado pasaria por resultado.
+  if (cuatro && ancho >= 2 && filas.length >= 8){
+    const col = leidas.map(f => parseInt(f.piezas[0], 10));
+    if (col.every((v,i) => !i || v > col[i-1]) || col.every((v,i) => !i || v < col[i-1]))
+      throw new Error("la primera columna parece un número de sorteo y no un resultado: borrala y volvé a cargar");
+  }
+  return {juego, filas, cuatro, fuente: "datos cargados por vos" +
+    (cuatro ? " · de cada número de cuatro cifras se usaron las dos últimas" : "")};
 }
 
 $("btn-q-cargar").addEventListener("click", () => {
   const juego = JUEGOS[$("q-juego").value];
   try {
     const hist = parsearSorteos($("q-texto").value, juego);
-    $("q-estado").textContent = `${hist.filas.length} sorteos leídos, ${hist.filas[0].length} números por sorteo.`;
+    $("q-estado").textContent = `${hist.filas.length} sorteos leídos, ${hist.filas[0].length} números por sorteo.` +
+      (hist.cuatro ? " Venían en cuatro cifras: se usaron las dos últimas (1234 → 34)." : "");
     correrSorteos(hist);
   } catch (e){
     $("q-estado").innerHTML = `<span class="mal">${esc(e.message)}</span>`;

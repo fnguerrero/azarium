@@ -79,6 +79,9 @@ fecha,n1,n2,n3
 2016-01-05,4,71,23
 ```
 
+En quiniela se pueden cargar los resultados de cuatro cifras tal como se publican:
+se usan las dos últimas (1234 cuenta como 34). Vale también para la app.
+
 Juegos disponibles: `quiniela` (00-99, 20 bolillas), `loto` (00-41, 6),
 `quini6` (00-45, 6). El retorno en plata se calcula solo para la quiniela, que es
 el único del que se conoce la tabla de pagos; en los otros dos se cuentan aciertos.

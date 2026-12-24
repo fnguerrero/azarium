@@ -123,35 +123,56 @@ class Historico:
             if cabecera is None:
                 raise ValueError(f"{ruta} esta vacio")
             tiene_fecha = cabecera[0].strip().lower() in ("fecha", "date", "sorteo_fecha")
+            leidas: list[tuple[int, str, list[str]]] = []
             for nro_linea, fila in enumerate(lector, start=2):
                 if not fila or not any(c.strip() for c in fila):
                     continue
-                crudos = fila[1:] if tiene_fecha else fila
-                try:
-                    numeros = [int(c.strip()) for c in crudos if c.strip() != ""]
-                except ValueError as exc:
-                    raise ValueError(f"{ruta}:{nro_linea} numero invalido: {exc}") from exc
-                if not numeros:
-                    continue
-                fuera = [n for n in numeros if not (juego.minimo <= n <= juego.maximo)]
-                if fuera:
+                crudos = [c.strip() for c in (fila[1:] if tiene_fecha else fila) if c.strip()]
+                if crudos:
+                    leidas.append((nro_linea, fila[0].strip(), crudos))
+
+        # La quiniela oficial se publica con cuatro cifras; se juega a las dos ultimas.
+        cuatro = juego.quiniela and any(
+            len(c) == 4 and c.isdigit() for _, _, crudos in leidas for c in crudos)
+        for nro_linea, primera, crudos in leidas:
+            try:
+                numeros = [int(c) for c in crudos]
+            except ValueError as exc:
+                raise ValueError(f"{ruta}:{nro_linea} numero invalido: {exc}") from exc
+            if cuatro:
+                if any(not 0 <= n <= 9999 for n in numeros):
                     raise ValueError(
-                        f"{ruta}:{nro_linea} numeros fuera del rango "
-                        f"[{juego.minimo}, {juego.maximo}]: {fuera}")
-                if not juego.con_reposicion and len(set(numeros)) != len(numeros):
-                    raise ValueError(
-                        f"{ruta}:{nro_linea} numeros repetidos: {juego.nombre} no repite "
-                        "dentro de un sorteo (una modalidad por linea)")
-                filas.append(numeros)
-                if tiene_fecha:
-                    fechas.append(_parsear_fecha(fila[0].strip(), ruta, nro_linea))
+                        f"{ruta}:{nro_linea} numero invalido: se esperan hasta cuatro cifras")
+                numeros = [n % 100 for n in numeros]
+            fuera = [n for n in numeros if not (juego.minimo <= n <= juego.maximo)]
+            if fuera:
+                raise ValueError(
+                    f"{ruta}:{nro_linea} numeros fuera del rango "
+                    f"[{juego.minimo}, {juego.maximo}]: {fuera}")
+            if not juego.con_reposicion and len(set(numeros)) != len(numeros):
+                raise ValueError(
+                    f"{ruta}:{nro_linea} numeros repetidos: {juego.nombre} no repite "
+                    "dentro de un sorteo (una modalidad por linea)")
+            filas.append(numeros)
+            if tiene_fecha:
+                fechas.append(_parsear_fecha(primera, ruta, nro_linea))
         if not filas:
             raise ValueError(f"{ruta} no contiene sorteos")
         ancho = max(len(f) for f in filas)
         if any(len(f) != ancho for f in filas):
             raise ValueError(f"{ruta}: los sorteos no tienen la misma cantidad de numeros")
+        fuente = str(ruta)
+        if cuatro:
+            # Con cuatro cifras, un numero de sorteo colado pasaria por resultado.
+            if ancho >= 2 and len(filas) >= 8:
+                pasos = np.diff([int(crudos[0]) for _, _, crudos in leidas])
+                if (pasos > 0).all() or (pasos < 0).all():
+                    raise ValueError(
+                        f"{ruta}: la primera columna parece un numero de sorteo y no un "
+                        "resultado; hay que borrarla")
+            fuente += " (cuatro cifras: se usaron las dos ultimas)"
         return cls(juego=juego, fechas=fechas,
-                   resultados=np.array(filas, dtype=int), fuente=str(ruta))
+                   resultados=np.array(filas, dtype=int), fuente=fuente)
 
 
 _FORMATOS = ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y/%m/%d")

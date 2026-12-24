@@ -91,6 +91,29 @@ class PagosTests(unittest.TestCase):
 
 
 class CsvTests(unittest.TestCase):
+    def _cargar(self, texto, juego=QUINIELA):
+        with tempfile.TemporaryDirectory() as d:
+            ruta = Path(d) / "q.csv"
+            ruta.write_text(texto, encoding="utf-8")
+            return cargar(ruta, juego)
+
+    def test_quiniela_de_cuatro_cifras_usa_las_dos_ultimas(self):
+        # 345 y 7 son resultados a los que una planilla les comio los ceros.
+        h = self._cargar("fecha,n1,n2,n3\n2026-01-02,1234,0007,345\n2026-01-03,9900,7,45\n")
+        self.assertEqual(h.resultados.tolist(), [[34, 7, 45], [0, 7, 45]])
+        self.assertIn("cuatro cifras", h.fuente)
+
+    def test_sin_cuatro_cifras_el_rango_no_cambia(self):
+        with self.assertRaisesRegex(ValueError, "fuera del rango"):
+            self._cargar("n1,n2\n1,200\n")
+        with self.assertRaisesRegex(ValueError, "fuera del rango"):
+            self._cargar("n1,n2,n3,n4,n5,n6\n1234,1,2,3,4,5\n", LOTO)
+
+    def test_columna_de_numero_de_sorteo(self):
+        filas = "".join(f"{5100 + i},{1111 * (i % 7)},2222\n" for i in range(10))
+        with self.assertRaisesRegex(ValueError, "numero de sorteo"):
+            self._cargar("sorteo,n1,n2\n" + filas)
+
     def test_loto_no_admite_numeros_repetidos_en_un_sorteo(self):
         with tempfile.TemporaryDirectory() as d:
             ruta = Path(d) / "l.csv"
