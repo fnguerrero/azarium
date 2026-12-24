@@ -64,8 +64,12 @@ create policy tiradas_propias on public.tiradas
 
 -- ------------------------------------------------- frecuencias del lado del server
 -- Con muchas tiradas conviene que el conteo lo haga Postgres y no el navegador.
--- La vista respeta RLS porque consulta las tablas con las policies activas.
-create or replace view public.frecuencias as
+-- OJO: en Postgres una vista corre, por defecto, con los permisos de su dueno
+-- (en Supabase, un rol que saltea RLS), y PostgREST la expone a la anon key.
+-- `security_invoker = true` (Postgres 15+) es lo que hace que apliquen las
+-- policies del usuario que consulta. No sacarlo.
+create or replace view public.frecuencias
+  with (security_invoker = true) as
   select t.mesa_id,
          t.casilla,
          count(*) as veces
@@ -96,3 +100,7 @@ create trigger tiradas_tocan_mesa
 --   select relname, relrowsecurity from pg_class
 --   where relname in ('mesas','tiradas');
 -- Las dos tienen que devolver relrowsecurity = true.
+--
+-- Eso no alcanza para la vista. Verificar tambien:
+--   select relname, reloptions from pg_class where relname = 'frecuencias';
+-- Tiene que devolver {security_invoker=true}.

@@ -19,6 +19,26 @@ select relname, relrowsecurity from pg_class where relname in ('mesas','tiradas'
 Las dos filas tienen que dar `relrowsecurity = true`. Si alguna da `false`, los datos
 quedarían visibles entre usuarios: no seguir hasta arreglarlo.
 
+Eso no cubre la vista `frecuencias`, que tiene su propio chequeo:
+
+```sql
+select relname, reloptions from pg_class where relname = 'frecuencias';
+```
+
+Tiene que dar `{security_invoker=true}`. Sin esa opción la vista saltea RLS y
+cualquiera con la anon key lee los conteos de todas las mesas. Con alguna tirada ya
+cargada, además, sin sesión no tiene que devolver nada:
+
+```sql
+begin;
+set local role anon;
+select count(*) from public.frecuencias;   -- tiene que dar 0
+rollback;
+```
+
+Si el esquema se corrió con la versión anterior, alcanza con:
+`alter view public.frecuencias set (security_invoker = true);`
+
 ## 3. Abrir una sesión nueva de Claude Code y pegar esto
 
 ```
