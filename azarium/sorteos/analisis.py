@@ -28,6 +28,10 @@ def chi2_uniformidad(hist: Historico) -> Resultado:
     else:
         detalle = f"n={int(n)} extracciones, esperado {esp:.1f} por numero"
     stat = float(((obs - esp) ** 2 / esp).sum())
+    if not hist.juego.con_reposicion:
+        # Sin reposicion dentro del sorteo cada frecuencia varia menos que en una
+        # multinomial; este factor devuelve el estadistico a una chi2 con k-1 gl.
+        stat *= (k - 1) / (k - hist.resultados.shape[1])
     df = k - 1
     return Resultado("Chi-cuadrado de uniformidad", stat, chi2_sf(stat, df), df, detalle)
 
@@ -45,6 +49,18 @@ class FilaNumero:
     significativo_fdr: bool
 
 
+def ensayos_por_numero(hist: Historico) -> tuple[int, float]:
+    """(n, p) de la binomial que sigue la frecuencia de cada numero.
+
+    Con reposicion cada bolilla es un ensayo. Sin reposicion un numero sale a lo
+    sumo una vez por sorteo, asi que los ensayos son los sorteos.
+    """
+    k = hist.juego.cardinalidad
+    if hist.juego.con_reposicion:
+        return hist.n_extracciones, 1.0 / k
+    return hist.n_sorteos, hist.resultados.shape[1] / k
+
+
 def por_numero(hist: Historico, fdr: float = 0.05) -> list[FilaNumero]:
     """Test individual por numero, con y sin correccion por multiplicidad.
 
@@ -53,9 +69,9 @@ def por_numero(hist: Historico, fdr: float = 0.05) -> list[FilaNumero]:
     unos 5 dan p menor a 0.05 por puro azar. La columna con FDR es la honesta.
     """
     obs = hist.frecuencias()
-    n = int(obs.sum())
+    total = int(obs.sum())
     k = hist.juego.cardinalidad
-    p = 1.0 / k
+    n, p = ensayos_por_numero(hist)
     esp = n * p
     sigma = np.sqrt(n * p * (1 - p))
 
@@ -71,7 +87,7 @@ def por_numero(hist: Historico, fdr: float = 0.05) -> list[FilaNumero]:
     rechazadas = benjamini_hochberg(p_vals, fdr=fdr)
     filas = []
     for i in range(k):
-        bajo, alto = ic_wilson(int(obs[i]), n)
+        bajo, alto = ic_wilson(int(obs[i]), total)
         filas.append(FilaNumero(
             numero=hist.juego.minimo + i,
             observado=int(obs[i]),
@@ -127,34 +143,45 @@ def _rankear(v: np.ndarray) -> np.ndarray:
 
 
 def rachas_paridad(hist: Historico) -> Resultado:
-    """Wald-Wolfowitz sobre la secuencia par/impar de todos los numeros extraidos.
+    """Wald-Wolfowitz sobre la paridad de la suma de cada sorteo, en orden cronologico.
 
-    Detecta dependencia serial: si un numero par tendiera a seguir a otro par,
-    habria menos rachas de las esperadas.
+    Detecta dependencia entre sorteos. No mira el orden de las bolillas dentro
+    de un sorteo: los historicos de loto se publican ordenados de menor a mayor
+    y esa estructura no es azar ni memoria.
     """
-    serie = hist.plano()
-    bits = (serie % 2 == 0).astype(int)
+    bits = (hist.resultados.sum(axis=1) % 2 == 0).astype(int)
     n1 = int(bits.sum())
     n0 = int(len(bits) - n1)
     if n0 == 0 or n1 == 0:
         raise ValueError("la serie no tiene ambas paridades")
-    rachas = int(1 + (bits[1:] != bits[:-1]).sum())
     n = n0 + n1
+    if n < 20:
+        raise ValueError("hacen falta al menos 20 sorteos")
+    rachas = int(1 + (bits[1:] != bits[:-1]).sum())
     mu = 2 * n0 * n1 / n + 1
     var = (2 * n0 * n1 * (2 * n0 * n1 - n)) / (n * n * (n - 1))
     z = (rachas - mu) / np.sqrt(var)
     p = 2 * norm_sf(abs(z))
-    detalle = f"{rachas} rachas observadas, {mu:.1f} esperadas ({n0} impares / {n1} pares)"
-    return Resultado("Test de rachas (paridad)", float(z), float(p), None, detalle)
+    detalle = (f"paridad de la suma de cada sorteo: {rachas} rachas observadas, "
+               f"{mu:.1f} esperadas ({n0} impares / {n1} pares)")
+    return Resultado("Test de rachas (paridad entre sorteos)", float(z), float(p),
+                     None, detalle)
 
 
 def autocorrelacion(hist: Historico, max_lag: int = 20) -> tuple[np.ndarray, float]:
-    """ACF de la serie de numeros extraidos y su banda de confianza al 95 por ciento.
+    """ACF de la serie y su banda de confianza al 95 por ciento.
+
+    Con la quiniela en orden de extraccion la serie son las bolillas una detras
+    de otra. Si no hay reposicion o las filas vienen ordenadas, el orden dentro
+    del sorteo no dice nada y la serie es el promedio de cada sorteo.
 
     Cualquier barra dentro de la banda es ruido. Se espera ~1 de cada 20 barras
     afuera aunque la serie sea perfectamente aleatoria.
     """
-    x = hist.plano().astype(float)
+    if acf_por_bolilla(hist):
+        x = hist.plano().astype(float)
+    else:
+        x = hist.resultados.mean(axis=1)
     x = x - x.mean()
     n = len(x)
     denom = float((x * x).sum())
@@ -162,6 +189,11 @@ def autocorrelacion(hist: Historico, max_lag: int = 20) -> tuple[np.ndarray, flo
                     for h in range(1, max_lag + 1)])
     banda = 1.959964 / np.sqrt(n)
     return acf, float(banda)
+
+
+def acf_por_bolilla(hist: Historico) -> bool:
+    """El lag de la autocorrelacion se mide en bolillas (True) o en sorteos."""
+    return hist.juego.con_reposicion and not hist.filas_ordenadas
 
 
 def test_gaps(hist: Historico, numero: int, max_bin: int | None = None) -> Resultado:
@@ -201,35 +233,46 @@ def test_gaps(hist: Historico, numero: int, max_bin: int | None = None) -> Resul
     return Resultado("Test de huecos", stat, chi2_sf(stat, df), df, detalle)
 
 
-def test_serial(hist: Historico, grupos: int = 10) -> Resultado:
-    """Independencia entre extracciones consecutivas, agrupando en bloques.
+def test_serial(hist: Historico) -> Resultado:
+    """Independencia entre sorteos: el anterior informa sobre el siguiente?
 
-    Testear la tabla completa 100x100 dejaria celdas vacias; agrupar en decenas
-    mantiene la frecuencia esperada por celda por encima de 5.
+    Para cada sorteo cuenta cuantos de sus numeros ya habian salido en el
+    anterior y lo compara con lo que daria el azar (binomial con reposicion,
+    hipergeometrica sin ella). No depende del orden dentro del sorteo.
     """
-    serie = hist.plano()
-    k = hist.juego.cardinalidad
-    ancho = int(np.ceil(k / grupos))
-    g = (serie - hist.juego.minimo) // ancho
-    g = np.clip(g, 0, grupos - 1)
-    tabla = np.zeros((grupos, grupos), dtype=float)
-    np.add.at(tabla, (g[:-1], g[1:]), 1)
-    n = tabla.sum()
-    esp = np.outer(tabla.sum(axis=1), tabla.sum(axis=0)) / n
-    if (esp < 5).any():
-        return Resultado("Test serial", float("nan"), float("nan"), None,
-                         "muestra insuficiente: hay celdas con esperado menor a 5")
-    stat = float(((tabla - esp) ** 2 / esp).sum())
-    df = (grupos - 1) ** 2
-    detalle = f"tabla {grupos}x{grupos} sobre {int(n)} pares consecutivos"
-    return Resultado("Test serial (independencia entre sorteos)", stat,
-                     chi2_sf(stat, df), df, detalle)
+    nombre = "Test serial (repetidos del sorteo anterior)"
+    n = hist.n_sorteos
+    if n < 31:
+        return Resultado(nombre, float("nan"), float("nan"), None,
+                         "muestra insuficiente: hacen falta al menos 31 sorteos")
+    juego = hist.juego
+    k = juego.cardinalidad
+    ancho = hist.resultados.shape[1]
+    numeros = hist.resultados - juego.minimo
+    presente = np.zeros((n, k), dtype=bool)
+    presente[np.arange(n)[:, None], numeros] = True
+    previos = presente[:-1]
+    repetidos = float(previos[np.arange(n - 1)[:, None], numeros[1:]].sum())
+    p = previos.sum(axis=1) / k
+    esp = float((ancho * p).sum())
+    var = ancho * p * (1 - p)
+    if not juego.con_reposicion:
+        var = var * (k - ancho) / (k - 1)
+    z = (repetidos - esp) / float(np.sqrt(var.sum()))
+    detalle = (f"{int(repetidos)} numeros repetidos respecto del sorteo anterior, "
+               f"{esp:.0f} esperados por azar")
+    return Resultado(nombre, float(z), float(2 * norm_sf(abs(z))), None, detalle)
 
 
 def bateria(hist: Historico) -> list[Resultado]:
     """Corre todos los tests globales y devuelve los resultados en orden."""
-    salida = [chi2_uniformidad(hist), persistencia_calientes(hist),
-              rachas_paridad(hist), test_serial(hist)]
+    salida = [chi2_uniformidad(hist), persistencia_calientes(hist)]
+    try:
+        salida.append(rachas_paridad(hist))
+    except ValueError as exc:
+        salida.append(Resultado("Test de rachas (paridad entre sorteos)", float("nan"),
+                                float("nan"), None, f"no aplicable: {exc}"))
+    salida.append(test_serial(hist))
     # Huecos sobre el numero mas frecuente, que es el candidato mas favorable
     frec = hist.frecuencias()
     candidato = int(hist.juego.minimo + int(np.argmax(frec)))

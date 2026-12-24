@@ -80,7 +80,8 @@ fecha,n1,n2,n3
 ```
 
 Juegos disponibles: `quiniela` (00-99, 20 bolillas), `loto` (00-41, 6),
-`quini6` (00-45, 6).
+`quini6` (00-45, 6). El retorno en plata se calcula solo para la quiniela, que es
+el único del que se conoce la tabla de pagos; en los otros dos se cuentan aciertos.
 
 ### Simulación de ruleta
 
@@ -120,11 +121,16 @@ py -3 "W:\Working Folder Personal\Apps\Azarium\azarium-cli.py" ventajas
 | Chi-cuadrado de uniformidad | ¿Todos los números salen igual de seguido? |
 | Test por número + FDR | ¿Qué números se desvían *de verdad*, corrigiendo por multiplicidad? |
 | Persistencia de calientes | Los que más salieron en la primera mitad, ¿siguen saliendo más en la segunda? |
-| Rachas (Wald-Wolfowitz) | ¿Hay dependencia serial en la paridad? |
-| Test serial | ¿El sorteo anterior informa sobre el siguiente? |
+| Rachas (Wald-Wolfowitz) | ¿La paridad de un sorteo depende de la del anterior? |
+| Test serial | ¿Se repiten los números del sorteo anterior más (o menos) que por azar? |
 | Test de huecos | ¿La espera entre apariciones es geométrica (sin memoria)? |
 | Autocorrelación | ¿Hay memoria a lag 1..20? |
-| Backtest sin look-ahead | ¿Cuánto rinde jugar calientes, fríos, atrasados o al azar? |
+| Backtest sin look-ahead | ¿Cuánto rinde (quiniela) o acierta (loto) jugar calientes, fríos, atrasados o al azar? |
+
+Rachas y serial comparan un sorteo con el siguiente y no miran el orden de las
+bolillas, así que un histórico publicado de menor a mayor no genera patrones
+falsos. Con filas ordenadas tampoco se evalúa "a la cabeza": no se sabe cuál salió
+primero. Sin reposición (loto, Quini 6) las varianzas se calculan sobre sorteos.
 
 La corrección por **multiplicidad** es el punto que casi todos los "sistemas"
 omiten: al testear 100 números a α=0.05, cinco dan significativo por puro azar.
@@ -185,6 +191,9 @@ azarium/
 ```
 
 ## Validación
+
+Tests automáticos: `py -3 -m unittest discover -s tests` (los de la app web usan
+Playwright con un navegador ya instalado; si no está, se saltean).
 
 El generador sintético permite verificar que los tests están calibrados:
 

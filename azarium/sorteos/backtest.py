@@ -104,6 +104,25 @@ def _fabricar_fijos(numeros: list[int]) -> Selector:
     return sel
 
 
+def motivo_sin_pago(hist: Historico, modalidad: str) -> str | None:
+    """Por que no se puede calcular el retorno en plata, o None si se puede.
+
+    Solo se conocen los pagos de la quiniela. Para loto y Quini 6 aplicar 70 o
+    3.5 da un retorno inventado, asi que se cuentan aciertos y nada mas.
+    """
+    juego = hist.juego
+    if not juego.quiniela:
+        return f"no hay tabla de premios de {juego.nombre}"
+    if modalidad == "cabeza" and hist.filas_ordenadas:
+        return ("las filas vienen ordenadas de menor a mayor: no se sabe que numero "
+                "salio a la cabeza")
+    ancho = hist.resultados.shape[1] if hist.n_sorteos else juego.bolillas
+    if modalidad == "a20" and ancho != juego.bolillas:
+        return (f"los sorteos traen {ancho} numeros y 'a los 20' necesita los "
+                f"{juego.bolillas}")
+    return None
+
+
 def correr(hist: Historico, selector: Selector, nombre: str, k: int = 1,
            calentamiento: int = 365, modalidad: str = "cabeza") -> ResultadoBacktest:
     """Evalua una estrategia sobre todo el historico.
@@ -111,9 +130,14 @@ def correr(hist: Historico, selector: Selector, nombre: str, k: int = 1,
     `modalidad` define contra que se compara el numero elegido:
       - "cabeza": solo la primera bolilla del sorteo (paga 70 a 1)
       - "a20": cualquiera de las bolillas del sorteo (paga 3.5 a 1)
+
+    Fuera de la quiniela solo existe "a20" (el numero aparece en el sorteo) y
+    el resultado trae aciertos, sin unidades cobradas ni retorno (NaN).
     """
     if modalidad not in ("cabeza", "a20"):
         raise ValueError("modalidad debe ser 'cabeza' o 'a20'")
+    if modalidad == "cabeza" and motivo_sin_pago(hist, modalidad):
+        raise ValueError(motivo_sin_pago(hist, modalidad))
     pago = PAGO_CABEZA if modalidad == "cabeza" else PAGO_A_LOS_20
     n = hist.n_sorteos
     if n <= calentamiento:
@@ -133,6 +157,8 @@ def correr(hist: Historico, selector: Selector, nombre: str, k: int = 1,
             if numero in objetivo:
                 aciertos += 1
                 cobrado += pago
+    if not hist.juego.quiniela:
+        cobrado = float("nan")
     return ResultadoBacktest(nombre, apuestas, aciertos, apostado, cobrado, modalidad)
 
 
@@ -157,6 +183,8 @@ def comparar(hist: Historico, k: int = 1, calentamiento: int = 365,
 def esperanza_teorica(hist: Historico, modalidad: str = "cabeza") -> float:
     """Retorno esperado por unidad, si el sorteo es uniforme e independiente."""
     juego = hist.juego
+    if not juego.quiniela:
+        raise ValueError(f"no hay tabla de premios de {juego.nombre}")
     if modalidad == "cabeza":
         p = 1.0 / juego.cardinalidad
         return p * PAGO_CABEZA - 1

@@ -16,13 +16,15 @@ class Juego:
 
     minimo/maximo son inclusivos. `bolillas` es cuantos numeros salen por sorteo.
     `con_reposicion` distingue la quiniela (cada posicion es independiente y
-    puede repetirse) del loto (extraccion sin reposicion).
+    puede repetirse) del loto (extraccion sin reposicion). `quiniela` marca el
+    unico juego del que se conoce la tabla de pagos (a la cabeza y a los 20).
     """
     nombre: str
     minimo: int
     maximo: int
     bolillas: int
     con_reposicion: bool
+    quiniela: bool = False
 
     @property
     def cardinalidad(self) -> int:
@@ -37,7 +39,7 @@ class Juego:
         return 1.0 / self.cardinalidad
 
 
-QUINIELA = Juego("Quiniela", 0, 99, 20, con_reposicion=True)
+QUINIELA = Juego("Quiniela", 0, 99, 20, con_reposicion=True, quiniela=True)
 LOTO = Juego("Loto", 0, 41, 6, con_reposicion=False)
 QUINI6 = Juego("Quini 6", 0, 45, 6, con_reposicion=False)
 
@@ -65,6 +67,18 @@ class Historico:
     def n_extracciones(self) -> int:
         """Total de numeros individuales observados."""
         return int(self.resultados.size)
+
+    @property
+    def filas_ordenadas(self) -> bool:
+        """Cada sorteo viene ordenado de menor a mayor (asi publica el loto).
+
+        En ese caso el orden dentro de la fila no es el de extraccion: no se
+        puede tratar la serie de bolillas como cronologica ni saber cual salio
+        a la cabeza.
+        """
+        r = self.resultados
+        return bool(self.n_sorteos >= 10 and r.shape[1] >= 2
+                    and (np.diff(r, axis=1) >= 0).all())
 
     def plano(self) -> np.ndarray:
         """Todos los numeros extraidos, en orden cronologico."""
@@ -124,6 +138,10 @@ class Historico:
                     raise ValueError(
                         f"{ruta}:{nro_linea} numeros fuera del rango "
                         f"[{juego.minimo}, {juego.maximo}]: {fuera}")
+                if not juego.con_reposicion and len(set(numeros)) != len(numeros):
+                    raise ValueError(
+                        f"{ruta}:{nro_linea} numeros repetidos: {juego.nombre} no repite "
+                        "dentro de un sorteo (una modalidad por linea)")
                 filas.append(numeros)
                 if tiene_fecha:
                     fechas.append(_parsear_fecha(fila[0].strip(), ruta, nro_linea))

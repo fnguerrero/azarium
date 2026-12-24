@@ -14,7 +14,7 @@ from .reporte import Informe
 from .ruleta import motor, sesgo as msesgo
 from .ruleta.montecarlo import Config, comparar as comparar_sistemas, ventaja_teorica
 from .ruleta.sistemas import SISTEMAS
-from .sorteos import JUEGOS, Historico
+from .sorteos import JUEGOS, QUINIELA, Historico
 from .sorteos import analisis as A
 from .sorteos import backtest as B
 from .sorteos.fuentes import cargar, descargar_csv, generar_sintetico
@@ -71,8 +71,7 @@ def cmd_sorteos(args) -> int:
 
     # Frecuencias
     frec = hist.frecuencias()
-    n = int(frec.sum())
-    p = 1 / juego.cardinalidad
+    n, p = A.ensayos_por_numero(hist)
     esp = n * p
     sigma = float(np.sqrt(n * p * (1 - p)))
     inf.h2("Frecuencia de cada numero")
@@ -101,7 +100,8 @@ def cmd_sorteos(args) -> int:
     # Autocorrelacion
     acf, banda = A.autocorrelacion(hist, max_lag=args.lags)
     inf.h2("Memoria entre sorteos")
-    inf.svg(reporte.grafico_acf(acf, banda, "Autocorrelacion por lag"))
+    unidad = "bolillas" if A.acf_por_bolilla(hist) else "sorteos"
+    inf.svg(reporte.grafico_acf(acf, banda, f"Autocorrelacion por lag (en {unidad})"))
     fuera = int((np.abs(acf) > banda).sum())
     inf.p(f"{fuera} de {len(acf)} lags caen fuera de la banda del 95%. "
           f"Bajo azar puro se esperan ~{len(acf) * 0.05:.1f}.")
@@ -111,36 +111,56 @@ def cmd_sorteos(args) -> int:
     inf.p("Cada estrategia elige numeros usando <em>solo</em> los sorteos anteriores "
           "y se la evalua sobre el sorteo siguiente. Sin esa regla, cualquier "
           "estrategia parece ganadora.")
-    for modalidad, etiqueta, pago in (("cabeza", "A la cabeza", B.PAGO_CABEZA),
-                                      ("a20", "A los 20", B.PAGO_A_LOS_20)):
+    if juego.quiniela:
+        modalidades = (("cabeza", "A la cabeza", B.PAGO_CABEZA),
+                       ("a20", "A los 20", B.PAGO_A_LOS_20))
+    else:
+        modalidades = (("a20", "El numero elegido aparece en el sorteo", None),)
+    for modalidad, etiqueta, pago in modalidades:
         try:
             res = B.comparar(hist, k=args.k, calentamiento=args.calentamiento,
                              modalidad=modalidad, semilla=args.semilla)
         except ValueError as exc:
             inf.p(f"<em>{etiqueta}: no se pudo evaluar ({exc}).</em>")
             continue
-        teorico = B.esperanza_teorica(hist, modalidad) * 100
-        inf.h3(f"{etiqueta} (paga {pago} por unidad) - retorno teorico {teorico:+.2f}%")
-        inf.tabla(["Estrategia", "Apuestas", "Aciertos", "Retorno por unidad"],
-                  [[r.estrategia, str(r.apuestas), str(r.aciertos), _pct(r.retorno * 100)]
-                   for r in res])
+        motivo = B.motivo_sin_pago(hist, modalidad)
+        if motivo is None:
+            teorico = B.esperanza_teorica(hist, modalidad) * 100
+            inf.h3(f"{etiqueta} (paga {pago} por unidad) - retorno teorico {teorico:+.2f}%")
+            inf.tabla(["Estrategia", "Apuestas", "Aciertos", "Retorno por unidad"],
+                      [[r.estrategia, str(r.apuestas), str(r.aciertos),
+                        _pct(r.retorno * 100)] for r in res])
+        else:
+            inf.h3(etiqueta)
+            inf.p(f"<small>Se cuentan aciertos, sin retorno en plata: {motivo}.</small>")
+            inf.tabla(["Estrategia", "Apuestas", "Aciertos", "Tasa de acierto"],
+                      [[r.estrategia, str(r.apuestas), str(r.aciertos),
+                        f"{r.tasa_acierto * 100:.2f}%"] for r in res])
         aleat = next(r for r in res if r.estrategia == "Aleatorio")
         comparaciones = [(r.estrategia, B.diferencia_significativa(r, aleat))
                          for r in res if r is not aleat]
         peor = min(c[1] for c in comparaciones)
         inf.p(f"Comparando cada estrategia contra elegir al azar, el p-valor mas bajo "
               f"es {peor:.3f}. " +
-              ("Ninguna diferencia es estadisticamente significativa: las brechas de "
-               "retorno que se ven en la tabla son ruido muestral."
+              ("Ninguna diferencia es estadisticamente significativa: las brechas "
+               "que se ven en la tabla son ruido muestral."
                if peor >= 0.05 else
                "Hay al menos una diferencia significativa; conviene revisar los datos "
                "de origen."))
 
-    inf.destacado(
-        "<strong>Conclusion.</strong> El retorno esperado esta fijado por el pago, no "
-        "por los numeros elegidos. Con un pago de 70 por unidad sobre 100 numeros "
-        "posibles, la banca se queda con el 30% de todo lo apostado, juegue uno los "
-        "calientes, los frios, los atrasados o la fecha de su cumpleanos.")
+    if juego.quiniela:
+        inf.destacado(
+            "<strong>Conclusion.</strong> El retorno esperado esta fijado por el pago, no "
+            "por los numeros elegidos. Con un pago de 70 por unidad sobre 100 numeros "
+            "posibles, la banca se queda con el 30% de todo lo apostado, juegue uno los "
+            "calientes, los frios, los atrasados o la fecha de su cumpleanos.")
+    else:
+        salen = hist.resultados.shape[1]
+        inf.destacado(
+            f"<strong>Conclusion.</strong> Cada numero aparece en un sorteo con "
+            f"probabilidad {salen}/{juego.cardinalidad}, lo elija uno como lo elija. "
+            f"Azarium no tiene la tabla de premios de {juego.nombre}, asi que no calcula "
+            "retorno ni cuanto se queda la banca.")
 
     destino = Path(args.salida or RAIZ / "informes" / f"sorteos-{args.juego}.html")
     inf.guardar(destino)
@@ -301,7 +321,9 @@ def cmd_informe(args) -> int:
         eyebrow="Azarium · Informe consolidado")
 
     # ---- veredicto de entrada
-    ret_quiniela = B.esperanza_teorica(hist, "cabeza") * 100
+    # Las cifras de la quiniela salen de su tabla de pagos aunque se analice otro juego.
+    quiniela = Historico(QUINIELA)
+    ret_quiniela = B.esperanza_teorica(quiniela, "cabeza") * 100
     v_euro = motor.ventaja_casa(motor.catalogo(motor.EUROPEA)["rojo"], motor.EUROPEA)
     v_ame = motor.ventaja_casa(motor.catalogo(motor.AMERICANA)["rojo"], motor.AMERICANA)
 
@@ -318,7 +340,7 @@ def cmd_informe(args) -> int:
           "que no se puede cambiar desde la silla del jugador.")
     inf.medidor([
         ("Quiniela a la cabeza", ret_quiniela),
-        ("Quiniela a los 20", B.esperanza_teorica(hist, "a20") * 100),
+        ("Quiniela a los 20", B.esperanza_teorica(quiniela, "a20") * 100),
         ("Ruleta americana", -v_ame),
         ("Ruleta europea", -v_euro),
         ("Ruleta francesa (par)", -motor.ventaja_casa(
@@ -334,7 +356,7 @@ def cmd_informe(args) -> int:
     rechazados = [r for r in resultados if r.significativo]
     inf.p("La hipótesis a testear es que cada sorteo es independiente del anterior y que "
           "todos los números son equiprobables. Si se rechaza, hay estructura y podría "
-          "explotarse. Estos son los seis tests, sobre "
+          f"explotarse. Estos son los {len(resultados)} tests, sobre "
           f"{hist.n_extracciones:,} números extraídos:")
     inf.tabla(["Test", "Estadístico", "gl", "p-valor", "Conclusión"],
               [[r.nombre,
@@ -348,8 +370,7 @@ def cmd_informe(args) -> int:
            "perfectamente uniforme y sin memoria."))
 
     frec = hist.frecuencias()
-    n = int(frec.sum())
-    p = 1 / juego.cardinalidad
+    n, p = A.ensayos_por_numero(hist)
     esp, sigma = n * p, float(np.sqrt(n * p * (1 - p)))
     inf.svg(reporte.grafico_frecuencias(frec, juego.minimo, esp, sigma,
                                         f"Apariciones por número — {juego.nombre}"))
@@ -367,19 +388,29 @@ def cmd_informe(args) -> int:
           "confunde el ruido de mirar cien cosas a la vez con una señal.")
 
     inf.h3("Qué rinde cada estrategia")
+    modalidad = "cabeza" if juego.quiniela and not hist.filas_ordenadas else "a20"
     res = B.comparar(hist, k=args.k, calentamiento=args.calentamiento,
-                     modalidad="cabeza", semilla=args.semilla)
-    inf.tabla(["Estrategia", "Apuestas", "Aciertos", "Retorno"],
-              [[r.estrategia, f"{r.apuestas:,}", str(r.aciertos), _pct(r.retorno * 100)]
-               for r in res])
+                     modalidad=modalidad, semilla=args.semilla)
+    motivo = B.motivo_sin_pago(hist, modalidad)
+    if motivo is None:
+        inf.tabla(["Estrategia", "Apuestas", "Aciertos", "Retorno"],
+                  [[r.estrategia, f"{r.apuestas:,}", str(r.aciertos),
+                    _pct(r.retorno * 100)] for r in res])
+    else:
+        inf.p(f"<small>Se cuentan aciertos, sin retorno en plata: {motivo}.</small>")
+        inf.tabla(["Estrategia", "Apuestas", "Aciertos", "Tasa de acierto"],
+                  [[r.estrategia, f"{r.apuestas:,}", str(r.aciertos),
+                    f"{r.tasa_acierto * 100:.2f}%"] for r in res])
     aleat = next(r for r in res if r.estrategia == "Aleatorio")
     peor_p = min(B.diferencia_significativa(r, aleat) for r in res if r is not aleat)
     inf.p("Cada estrategia elige usando <em>sólo</em> los sorteos anteriores, y se la "
-          "evalúa sobre el siguiente. Los retornos parecen muy distintos entre sí, pero "
-          f"comparados contra elegir al azar el p-valor más bajo es {peor_p:.2f}: "
-          "ninguna diferencia supera el ruido muestral. Con unos pocos miles de apuestas "
-          "y una probabilidad de acierto del 1%, la dispersión aparente es enorme y no "
-          "significa nada.")
+          "evalúa sobre el siguiente. Comparadas contra elegir al azar, el p-valor más "
+          f"bajo es {peor_p:.2f}: " +
+          ("ninguna diferencia supera el ruido muestral. Con unos pocos miles de "
+           "apuestas, la dispersión aparente es grande y no significa nada."
+           if peor_p >= 0.05 else
+           "hay al menos una diferencia significativa; conviene revisar los datos de "
+           "origen."))
 
     # ---- modulo 2
     inf.h2("¿Se le puede ganar a la ruleta con un sistema?")
