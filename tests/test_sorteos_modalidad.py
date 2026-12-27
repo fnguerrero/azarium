@@ -90,6 +90,24 @@ class PagosTests(unittest.TestCase):
         self.assertIsNone(B.motivo_sin_pago(h, "cabeza"))
 
 
+class NoAplicableTests(unittest.TestCase):
+    def test_un_test_que_no_corrio_no_dice_que_sea_azar(self):
+        h = generar_sintetico(LOTO, 10, semilla=2)
+        sin_datos = [r for r in A.bateria(h) if np.isnan(r.p_valor)]
+        self.assertTrue(sin_datos)
+        for r in sin_datos:
+            with self.subTest(test=r.nombre):
+                self.assertEqual(r.lectura(), "No aplicable")
+                self.assertFalse(r.significativo)
+
+    def test_con_pocos_sorteos_la_autocorrelacion_no_rompe(self):
+        for sorteos in (1, 2, 8):
+            with self.subTest(sorteos=sorteos):
+                acf, banda = A.autocorrelacion(generar_sintetico(LOTO, sorteos, semilla=2))
+                self.assertEqual(len(acf), max(1, sorteos - 1))
+                self.assertTrue(np.isfinite(acf).all())
+
+
 class CsvTests(unittest.TestCase):
     def _cargar(self, texto, juego=QUINIELA):
         with tempfile.TemporaryDirectory() as d:

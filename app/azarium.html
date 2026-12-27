@@ -1734,19 +1734,36 @@ $("btn-io-cargar").addEventListener("click", () => {
   $("io-estado").textContent = `Se agregaron ${buenas.length} tiradas a ${m.nombre}.` +
     (malas.length ? ` Se ignoraron ${malas.length} valores inválidos.` : "");
 });
+/**
+ * Entrega un archivo para guardar. En un navegador alcanza con un Blob y
+ * <a download>. Dentro de un artifact de Claude el iframe no deja descargar asi,
+ * y ahi se usa la capacidad de la plataforma. Devuelve false si no se pudo.
+ */
+async function bajarArchivo(nombre, datos, tipo){
+  try {
+    if (window.claude && claude.use){
+      const dl = await claude.use("downloads");
+      if (!dl) return false;
+      await dl.save({filename:nombre, data:datos});
+      return true;
+    }
+    const url = URL.createObjectURL(new Blob([datos], {type:tipo}));
+    const a = document.createElement("a");
+    a.href = url; a.download = nombre;
+    document.body.appendChild(a);
+    a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    return true;
+  } catch (e){ return false; }
+}
+
 $("btn-io-descargar").addEventListener("click", async () => {
   const m = mesaActiva();
   if (!m) return;
   const csv = "tirada\n" + m.tiradas.join("\n") + "\n";
   const nombre = m.nombre.replace(/[^\w\-]+/g, "_") + ".csv";
-  const dl = window.claude && claude.use ? await claude.use("downloads") : null;
-  if (dl){
-    try {
-      await dl.save({filename:nombre, data:csv});
-      $("io-estado").textContent = "Archivo ofrecido para guardar.";
-    } catch (e){
-      $("io-estado").textContent = "No se pudo guardar el archivo. Copiá el texto de arriba.";
-    }
+  if (await bajarArchivo(nombre, csv, "text/csv;charset=utf-8")){
+    $("io-estado").textContent = `Archivo ${nombre} listo para guardar.`;
   } else {
     $("io-texto").value = csv;
     $("io-estado").textContent = "La descarga no está disponible acá: copiá el texto de arriba.";
@@ -1875,8 +1892,8 @@ function renderEstadoGuardado(){
       <p class="nota">Solo vos ves este contenido, salvo que compartas la página a mano.</p></div>`;
   } else if (modoGuardado === "navegador"){
     cont.innerHTML = `<div class="veredicto"><span class="et">Guardado en este navegador</span>
-      <p>Estás usando la app como archivo local, así que las mesas quedan guardadas en
-      <em>este</em> navegador y no viajan a otro dispositivo. ${resumen}</p>
+      <p>Las mesas quedan guardadas en <em>este</em> navegador y no viajan solas a otro
+      dispositivo. ${resumen}</p>
       <p class="nota">Si borrás los datos de navegación, se pierden. Descargá un respaldo
       cada tanto.</p></div>`;
   } else {
@@ -1897,14 +1914,10 @@ $("btn-respaldo-ver").addEventListener("click", () => {
 });
 
 $("btn-respaldo-bajar").addEventListener("click", async () => {
-  const dl = window.claude && claude.use ? await claude.use("downloads") : null;
   const datos = textoRespaldo();
-  if (dl){
-    try {
-      await dl.save({filename:"azarium-respaldo.json", data:datos});
-      $("respaldo-estado").textContent = "Archivo ofrecido para guardar.";
-      return;
-    } catch (e){ /* el visor puede rechazarlo: caemos al texto */ }
+  if (await bajarArchivo("azarium-respaldo.json", datos, "application/json")){
+    $("respaldo-estado").textContent = "Archivo azarium-respaldo.json listo para guardar.";
+    return;
   }
   $("respaldo-texto").value = datos;
   $("respaldo-estado").textContent = "No se pudo descargar acá: copiá el texto de arriba.";

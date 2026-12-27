@@ -16,8 +16,13 @@ generados a mano.
 
 ## La app
 
-`app/azarium.html` es la aplicación completa: los tres módulos en una sola página web,
-sin comandos. Es un único archivo autocontenido — se abre con doble clic en cualquier
+Publicada en <https://fnguerrero.github.io/azarium/> (GitHub Pages sirve la rama
+`main`, así que pushear `main` publica).
+
+`index.html` es la aplicación completa: los tres módulos en una sola página web,
+sin comandos. `app/azarium.html` es la misma página sin las etiquetas de PWA, la que
+se publica como artifact; tienen que mantenerse iguales (lo controla un test).
+Es un único archivo autocontenido — se abre con doble clic en cualquier
 navegador, anda en el celular igual que en la computadora y no necesita Python ni
 servidor. El motor estadístico está portado a JavaScript y corre en el dispositivo:
 no se envía nada a ningún lado.
@@ -34,8 +39,9 @@ Tiene cuatro secciones:
 - **Referencia** — ventajas de la casa, comparación entre juegos y cómo leer los números.
 
 Las tiradas se guardan solas. Publicada como artifact usa el almacenamiento sincronizado
-de la plataforma (se comparte entre la computadora y el celular); abierta como archivo
-local cae a `localStorage`. En ambos casos hay exportación por texto y descarga de CSV.
+de la plataforma (se comparte entre la computadora y el celular); en la web o como archivo
+local quedan en el `localStorage` de ese navegador. En ambos casos hay exportación por
+texto, descarga de CSV y respaldo descargable.
 
 El paquete Python de abajo sigue siendo el motor de referencia: la app JavaScript
 reproduce sus resultados exactamente (verificado contra chi², normal, binomial exacta,

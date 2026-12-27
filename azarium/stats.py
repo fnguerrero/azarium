@@ -143,6 +143,8 @@ class Resultado:
         return self.p_valor < 0.05
 
     def lectura(self, alfa: float = 0.05) -> str:
+        if math.isnan(self.p_valor):
+            return "No aplicable"  # un test que no corrio no dice que sea azar
         if self.p_valor < alfa:
             return "Se rechaza la uniformidad (p < %.3g)" % alfa
         return "Compatible con azar puro"

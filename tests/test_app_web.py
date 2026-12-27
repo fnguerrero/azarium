@@ -105,6 +105,66 @@ def _texto(filas):
     return "\n".join(",".join(str(int(v)) for v in f) for f in filas)
 
 
+def _crear_mesa(pagina, nombre="Mesa de prueba"):
+    pagina.click("#tab-mesas")
+    pagina.fill("#f-nombre", nombre)
+    pagina.click("#btn-guardar-mesa")
+    pagina.click("#tab-mesa")
+
+
+def _abrir_detalle(pagina, id_adentro):
+    pagina.evaluate("id => document.getElementById(id).closest('details').open = true",
+                    id_adentro)
+
+
+class DescargasTests(AppWebBase):
+    def test_csv_y_respaldo_bajan_un_archivo(self):
+        pagina = self.abrir()
+        _crear_mesa(pagina)
+        for numero in ("17", "0", "34"):
+            pagina.click(f'#mesa button[data-c="{numero}"]')
+        _abrir_detalle(pagina, "btn-io-descargar")
+        with pagina.expect_download() as info:
+            pagina.click("#btn-io-descargar")
+        self.assertEqual(info.value.suggested_filename, "Mesa_de_prueba.csv")
+        self.assertEqual(Path(info.value.path()).read_text(encoding="utf-8"),
+                         "tirada\n17\n0\n34\n")
+
+        pagina.click("#tab-mesas")
+        _abrir_detalle(pagina, "btn-respaldo-bajar")
+        with pagina.expect_download() as info:
+            pagina.click("#btn-respaldo-bajar")
+        datos = json.loads(Path(info.value.path()).read_text(encoding="utf-8"))
+        mesa = next(m for m in datos["mesas"] if m["nombre"] == "Mesa de prueba")
+        self.assertEqual(mesa["tiradas"], ["17", "0", "34"])
+        self.assertNotIn("copiá el texto", pagina.inner_text("#respaldo-estado"))
+        self.assertNotIn("archivo local", pagina.inner_text("#estado-guardado"))
+
+    def test_dentro_de_claude_usa_la_plataforma(self):
+        pagina = self.abrir("""
+          window.guardados = [];
+          window.claude = {use: async cosa => cosa === "downloads"
+            ? {save: async d => window.guardados.push(d)} : {}};
+        """)
+        _crear_mesa(pagina)
+        pagina.click("#tab-mesas")
+        _abrir_detalle(pagina, "btn-respaldo-bajar")
+        pagina.click("#btn-respaldo-bajar")
+        pagina.wait_for_function("window.guardados.length === 1")
+        self.assertEqual(pagina.evaluate("window.guardados[0].filename"),
+                         "azarium-respaldo.json")
+        self.assertIn("cuenta de Claude", pagina.inner_text("#estado-guardado"))
+
+    def test_sin_descargas_en_claude_queda_el_texto(self):
+        pagina = self.abrir("window.claude = {use: async () => null};")
+        _crear_mesa(pagina)
+        pagina.click("#tab-mesas")
+        _abrir_detalle(pagina, "btn-respaldo-bajar")
+        pagina.click("#btn-respaldo-bajar")
+        pagina.wait_for_function("document.getElementById('respaldo-texto').value !== ''")
+        self.assertIn("copiá el texto", pagina.inner_text("#respaldo-estado"))
+
+
 class SorteosWebTests(AppWebBase):
     def test_loto_sin_pagos_inventados(self):
         pagina = self.abrir()

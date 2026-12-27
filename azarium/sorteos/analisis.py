@@ -184,9 +184,11 @@ def autocorrelacion(hist: Historico, max_lag: int = 20) -> tuple[np.ndarray, flo
         x = hist.resultados.mean(axis=1)
     x = x - x.mean()
     n = len(x)
-    denom = float((x * x).sum())
+    denom = float((x * x).sum()) or 1.0  # serie constante: todo da 0
+    # Con pocos sorteos la serie es mas corta que los lags pedidos.
+    lags = max(1, min(max_lag, n - 1))
     acf = np.array([float((x[:n - h] * x[h:]).sum()) / denom
-                    for h in range(1, max_lag + 1)])
+                    for h in range(1, lags + 1)])
     banda = 1.959964 / np.sqrt(n)
     return acf, float(banda)
 
@@ -266,7 +268,12 @@ def test_serial(hist: Historico) -> Resultado:
 
 def bateria(hist: Historico) -> list[Resultado]:
     """Corre todos los tests globales y devuelve los resultados en orden."""
-    salida = [chi2_uniformidad(hist), persistencia_calientes(hist)]
+    salida = [chi2_uniformidad(hist)]
+    try:
+        salida.append(persistencia_calientes(hist))
+    except ValueError as exc:
+        salida.append(Resultado("Persistencia de numeros calientes", float("nan"), float("nan"),
+                                None, f"no aplicable: {exc}"))
     try:
         salida.append(rachas_paridad(hist))
     except ValueError as exc:
